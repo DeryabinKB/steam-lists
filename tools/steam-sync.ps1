@@ -71,13 +71,34 @@ if ($Reset -or $bad -or !(Test-Path $cfgPath)) {
   try { $link = [Uri]::UnescapeDataString($link) } catch {}
   if ($link -match '#s=([^~\s]+)~([^~\s]+)~') { $repo = $Matches[1]; $tok = $Matches[2]; Write-Host "Из ссылки: репо $repo" }
   if (!$repo) { do { $repo = (Read-Host "Репо с данными (логин/steam-lists-data)").Trim() -replace '^https://github\.com/', '' -replace '/$', '' } while ($repo -notmatch '^[\w.-]+/[\w.-]+$') }
-  $first = $true
   do {
-    if (!$first -or !$tok) { $tok = (AskSecret "Токен GitHub для репо данных (ввод скрыт, вставка — правой кнопкой)").Trim() }
-    $first = $false
-    $ok = $false
-    if ($tok) { try { Invoke-RestMethod -Uri "https://api.github.com/repos/$repo" -Headers @{ Authorization = "Bearer $tok"; 'User-Agent' = 'steam-lists' } | Out-Null; $ok = $true } catch { Write-Host "Токен не подходит к $repo, попробуй ещё раз." -ForegroundColor Red } }
-  } while (!$ok)
+    if (!$tok) {
+      $tok = (Read-Host "Токен GitHub для $repo (виден при вводе, вставь правой кнопкой и проверь перед Enter)").Trim()
+      Clear-Host
+    }
+    if (!$tok) {
+      Write-Host "Поле пустое. Вставь токен правой кнопкой мыши." -ForegroundColor Yellow
+    } elseif ($tok.Length -eq 1 -or $tok -match '[\s\p{Cc}]') {
+      Write-Host "Вставлен только один символ, пробел или служебный знак. Скопируй токен целиком." -ForegroundColor Yellow
+    } else {
+      try {
+        Invoke-RestMethod -Uri "https://api.github.com/repos/$repo" -TimeoutSec 20 -Headers @{ Authorization = "Bearer $tok"; 'User-Agent' = 'steam-lists' } | Out-Null
+        break
+      } catch {
+        $status = [int]$_.Exception.Response.StatusCode
+        $reason = switch ($status) {
+          401 { "GitHub отклонил токен. Проверь, целиком ли он скопирован и не истёк ли срок действия." }
+          403 { "GitHub запретил запрос. Проверь доступ токена к репо и лимит запросов." }
+          404 { "Репо не найдено или у токена нет к нему доступа. Если ошибся в названии, перезапусти sync.cmd." }
+          0   { "Нет ответа от GitHub. Проверь подключение к api.github.com." }
+          default { "Не удалось проверить доступ. Попробуй ещё раз." }
+        }
+        $code = if ($status) { " (HTTP $status)" } else { '' }
+        Write-Host "${repo}${code}: $reason" -ForegroundColor Red
+      }
+    }
+    $tok = ''
+  } while ($true)
   Write-Host "Репо и токен в порядке." -ForegroundColor Green
   Write-Host "Ключ Steam API (steamcommunity.com/dev/apikey). Нужен для полной библиотеки и ачивок."
   $key = AskSecret "Ключ Steam API (Enter — без ключа)"
