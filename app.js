@@ -1195,7 +1195,7 @@ async function syncSteam() {
     if (needAcq()) try { acqMsg = await syncAcquired(); } catch (e) { acqMsg = ' · ⚠ даты покупки: ' + e.message; }
     const out = steamOutIds().length;
     status(`✓ Steam: в вишлисте ${items.length}` + (res.added ? `, новых ${res.added}` : '') + (res.removed ? `, убрано ${res.removed}` : '') + (res.ops.length ? `, изменений категорий ${res.ops.length}` : '') + (out ? ` · 🧹 убрать из Steam: ${out}` : '') + acqMsg);
-  } catch (e) { status('⚠ ' + e.message); alert('Синхронизация со Steam прервана: ' + e.message); }
+  } catch (e) { status('⚠ ' + e.message); const msg = 'Синхронизация со Steam прервана: ' + e.message; let cp = false; try { await navigator.clipboard.writeText(msg); cp = true; } catch {} alert(msg + (cp ? '\n\n(текст уже скопирован — можно вставить Ctrl+V)' : '')); }
   finally { wsyncing = false; btns.forEach(b => b.classList.remove('busy')); }
 }
 /* --- когда игра добавлена в библиотеку: страница «Лицензии и активации ключей» аккаунта (дата + название пакета),
@@ -1335,11 +1335,14 @@ function steamBridge(APP) {
         };
         var dh = document.documentElement.innerHTML;
         if (!T) { NJ = NR = 0; T = tok(dh); look(dh); D.push('стр:' + (T ? 'да' : 'нет') + ' jwt' + NJ + '/' + NR + ' ' + keys(dh)); }
-        var SRC = ['/pointssummary/ajaxgetasyncconfig', '/', '/points/shop/'];
+        var tu = (dh.match(/TOKEN_URL(?:&quot;|"|\\")+\s*:\s*(?:&quot;|"|\\")+([^"&]+)/) || [])[1] || '';   // с конца 2026: /chat/clientjstoken
+        tu = tu.replace(/\\\//g, '/').replace(/^https:\/\/store\.steampowered\.com\/*/, '/');
+        var SRC = [/^\/[\w\/]+$/.test(tu) ? tu : '/chat/clientjstoken', '/pointssummary/ajaxgetasyncconfig', '/', '/points/shop/'];
+        if (SRC[0] !== '/chat/clientjstoken') SRC.splice(1, 0, '/chat/clientjstoken');
         for (var i = 0; i < SRC.length && !T; i++) {
           try {
             var rr = await fetch(SRC[i], { credentials: 'include' }), tx = await rr.text();
-            try { var j = JSON.parse(tx); T = (j && j.data && j.data.webapi_token) || ''; } catch (x) {}
+            try { var j = JSON.parse(tx); T = (j && ((j.data && j.data.webapi_token) || j.token)) || ''; if (j && j.logged_in === false) ui.logged_in = false; if (j && j.logged_in) ui.logged_in = true; if (!sid && j && /^\d{17}$/.test(j.steamid)) sid = j.steamid; } catch (x) {}
             NJ = NR = 0; T = T || tok(tx); look(tx);
             D.push(SRC[i] + ':' + rr.status + (rr.redirected ? '→' + new URL(rr.url).pathname : '') + ' ' + ((rr.headers.get('content-type') || '').split(';')[0]) + ' ' + tx.length + (T ? ' да' : ' jwt' + NJ + '/' + NR + ' ' + keys(tx)));
           } catch (x) { D.push(SRC[i] + ':' + ((x && x.message) || x)); }
