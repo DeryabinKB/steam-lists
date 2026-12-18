@@ -1306,24 +1306,26 @@ function steamBridge(APP) {
         return reply({ r: { status: pg.status, text: await pg.text() } });
       }
       if (!(q.m in ALLOW)) throw new Error('запрос не разрешён: ' + q.m);
-      if (!T) {
-        try {
-          var rr = await fetch('/pointssummary/ajaxgetasyncconfig', { credentials: 'include' });
-          if ((rr.headers.get('content-type') || '').indexOf('json') >= 0) { var j = await rr.json(); T = (j.data && j.data.webapi_token) || ''; }
-        } catch (x) {}
+      if (!T) {   // токен ищем по очереди: эта страница, ajax-конфиг, главная, магазин очков
+        var D = [], tok = function (h) { var m = String(h).match(/webapi_token(?:&quot;|[^\w.\-]){1,24}([\w\-]{10,}\.[\w\-]{10,}\.[\w\-]{10,})/); return m ? m[1] : ''; };
+        var look = function (h) {
+          if (!sid) { var ms = String(h).match(/steamid(?:&quot;|"|\\")\s*:\s*(?:&quot;|"|\\")(\d{17})/); if (ms) sid = ms[1]; }
+          if (/logged_in(?:&quot;|"|\\")\s*:\s*true/.test(h)) ui.logged_in = true; else if (ui.logged_in == null && /logged_in(?:&quot;|"|\\")\s*:\s*false/.test(h)) ui.logged_in = false;
+        };
+        T = tok(document.documentElement.innerHTML); look(document.documentElement.innerHTML); D.push('стр:' + (T ? 'да' : 'нет'));
+        var SRC = ['/pointssummary/ajaxgetasyncconfig', '/', '/points/shop/'];
+        for (var i = 0; i < SRC.length && !T; i++) {
+          try {
+            var rr = await fetch(SRC[i], { credentials: 'include' }), tx = await rr.text();
+            try { var j = JSON.parse(tx); T = (j && j.data && j.data.webapi_token) || ''; } catch (x) {}
+            T = T || tok(tx); look(tx);
+            D.push(SRC[i] + ':' + rr.status + (rr.redirected ? '→' + new URL(rr.url).pathname : '') + ' ' + ((rr.headers.get('content-type') || '').split(';')[0]) + ' ' + tx.length + (T ? ' да' : /webapi_token/.test(tx) ? ' есть-ключ' : ''));
+          } catch (x) { D.push(SRC[i] + ':' + ((x && x.message) || x)); }
+        }
+        if (!T) throw new Error((ui.logged_in === false
+          ? 'в этом браузере ты не вошёл в магазин Steam (вход в программе Steam не считается). Открой store.steampowered.com, нажми «Войти» справа сверху, потом снова закладку'
+          : 'Steam не выдал токен. Пришли разработчику эту строку целиком') + ' [' + (ui.logged_in == null ? '?' : ui.logged_in ? 'вход' : 'гость') + '; ' + D.join('; ') + ']');
       }
-      if (!T) {   // на новых страницах (вишлист) токена может не быть — берём с главной магазина
-        try {
-          var h = await (await fetch('/', { credentials: 'include' })).text();
-          var mt = h.match(/webapi_token(?:&quot;|")\s*:\s*(?:&quot;|")([\w.\-]{20,})/) || h.match(/loyalty_webapi_token="&quot;([\w.\-]{20,})&quot;"/);
-          if (mt) T = mt[1];
-          if (!sid) { var ms = h.match(/steamid(?:&quot;|")\s*:\s*(?:&quot;|")(\d{17})/); if (ms) sid = ms[1]; }
-          if (/logged_in(?:&quot;|")\s*:\s*true/.test(h)) ui.logged_in = true; else if (/logged_in(?:&quot;|")\s*:\s*false/.test(h)) ui.logged_in = false;
-        } catch (x) {}
-      }
-      if (!T) throw new Error(ui.logged_in === false
-        ? 'в этом браузере ты не вошёл в магазин Steam (вход в программе Steam не считается). Открой store.steampowered.com, нажми «Войти» справа сверху, потом снова закладку'
-        : 'Steam не выдал токен. Обнови страницу магазина (F5) и нажми закладку ещё раз');
       var body = new URLSearchParams({ access_token: T, input_json: JSON.stringify(q.p || {}) });
       var url = 'https://api.steampowered.com/' + q.m + '/v1/';
       var r = ALLOW[q.m] ? await fetch(url, { method: 'POST', body: body }) : await fetch(url + '?' + body);
