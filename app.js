@@ -1331,7 +1331,7 @@ function steamBridge(APP) {
         if (T) D.push('window:да');
         var look = function (h) {
           if (!sid) { var ms = String(h).match(/steamid(?:&quot;|"|\\")\s*:\s*(?:&quot;|"|\\")(\d{17})/); if (ms) sid = ms[1]; }
-          if (/logged_in(?:&quot;|"|\\")\s*:\s*true/.test(h)) ui.logged_in = true; else if (ui.logged_in == null && /logged_in(?:&quot;|"|\\")\s*:\s*false/.test(h)) ui.logged_in = false;
+          if (ui.logged_in == null && /data-userinfo="\{&quot;logged_in&quot;:true/.test(h)) ui.logged_in = true; else if (ui.logged_in == null && /logged_in(?:&quot;|"|\\")\s*:\s*false/.test(h)) ui.logged_in = false;
         };
         var dh = document.documentElement.innerHTML;
         if (!T) { NJ = NR = 0; T = tok(dh); look(dh); D.push('стр:' + (T ? 'да' : 'нет') + ' jwt' + NJ + '/' + NR + ' ' + keys(dh)); }
@@ -1343,13 +1343,14 @@ function steamBridge(APP) {
           try {
             var rr = await fetch(SRC[i], { credentials: 'include' }), tx = await rr.text();
             try { var j = JSON.parse(tx); T = (j && ((j.data && j.data.webapi_token) || j.token)) || ''; if (j && j.logged_in === false) ui.logged_in = false; if (j && j.logged_in) ui.logged_in = true; if (!sid && j && /^\d{17}$/.test(j.steamid)) sid = j.steamid; } catch (x) {}
+            if (/clientjstoken/.test(SRC[i]) && rr.redirected) ui.logged_in = false;   // гостя Steam отправляет на главную
             NJ = NR = 0; T = T || tok(tx); look(tx);
             D.push(SRC[i] + ':' + rr.status + (rr.redirected ? '→' + new URL(rr.url).pathname : '') + ' ' + ((rr.headers.get('content-type') || '').split(';')[0]) + ' ' + tx.length + (T ? ' да' : ' jwt' + NJ + '/' + NR + ' ' + keys(tx)));
           } catch (x) { D.push(SRC[i] + ':' + ((x && x.message) || x)); }
         }
         if (!T) throw new Error((ui.logged_in === false
           ? 'в этом браузере ты не вошёл в магазин Steam (вход в программе Steam не считается). Открой store.steampowered.com, нажми «Войти» справа сверху, потом снова закладку'
-          : 'Steam не выдал токен. Пришли разработчику эту строку целиком') + ' [' + (ui.logged_in == null ? '?' : ui.logged_in ? 'вход' : 'гость') + '; ' + D.join('; ') + ']');
+          : 'Steam не выдал токен. Пришли разработчику эту строку целиком') + ' [' + (ui.logged_in == null ? '?' : ui.logged_in ? 'вход' : 'гость') + '; «' + document.title.slice(0, 40) + '»; ' + D.join('; ') + ']');
       }
       var body = new URLSearchParams({ access_token: T, input_json: JSON.stringify(q.p || {}) });
       var url = 'https://api.steampowered.com/' + q.m + '/v1/';
