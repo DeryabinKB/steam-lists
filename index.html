@@ -97,7 +97,8 @@
   <h3 id="tagTitle">Мои теги</h3>
   <div id="tagList"></div>
   <div class="row"><input id="tagNew" placeholder="Новый тег" autocomplete="off"><button type="button" id="tagAdd">+ Добавить</button></div>
-  <p class="hint">🔒 «Скрыто от Steam» — игра остаётся здесь, но не должна быть в вишлисте Steam (если она там есть, попадёт в «🧹 Убрать из Steam»). ☁ — тег связан с категорией вишлиста Steam. Свои теги для игр из вишлиста Steam при «⇄ Steam» становятся категориями там.</p>
+  <label class="chk"><input type="checkbox" id="tagLocal"> 🚫 не отправлять в Steam (тег всё равно хранится в Steam Lists и виден на всех устройствах)</label>
+  <p class="hint">🔒 «Скрыто от Steam» — игра остаётся здесь, но не должна быть в вишлисте Steam (если она там есть, попадёт в «🧹 Убрать из Steam»). ☁ — тег связан с категорией вишлиста Steam. Свои теги для игр из вишлиста Steam при «⇄ Steam» становятся категориями там. 🚫 — тег хранится в Steam Lists (на всех устройствах), но в Steam не уходит; переключается кнопкой ☁/🚫 у тега.</p>
   <button value="" class="primary">Готово</button>
 </form></dialog>
 

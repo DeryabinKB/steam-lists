@@ -359,7 +359,7 @@ function myChips(box, id) {
   for (const tid of tagsOf(id)) {
     const t = utag(tid); if (!t) continue;
     const c = document.createElement('span'); c.className = 'my' + (t.hide ? ' hide' : '') + (state.tags.has('#' + t.name) ? ' on' : '');
-    c.textContent = (t.hide ? '🔒 ' : t.cat ? '☁ ' : '# ') + t.name; c.dataset.tag = '#' + t.name; box.append(c);
+    c.textContent = tIco(t) + t.name; c.dataset.tag = '#' + t.name; box.append(c);
   }
 }
 
@@ -648,7 +648,7 @@ function drawGame(g, d) {
   if (st.sort === 'close') list = list.slice().sort((a, b) => (achProg(d, b)?.pct ?? (b.t > 0 ? -2 : -1)) - (achProg(d, a)?.pct ?? (a.t > 0 ? -2 : -1)));
   if (st.sort === 'date') list = list.slice().sort((a, b) => (b.t || 0) - (a.t || 0));
   const inLists = manual().map(l => `<span class="lt${l.items.includes(id) ? ' on' : ''}" data-lt="${esc(l.id)}">${esc(l.name)}</span>`).join('');
-  const myT = state.utags.map(t => `<span class="lt${hasTag(id, t.id) ? ' on' : ''}" data-ut="${esc(t.id)}">${t.hide ? '🔒 ' : t.cat ? '☁ ' : '# '}${esc(t.name)}</span>`).join('');
+  const myT = state.utags.map(t => `<span class="lt${hasTag(id, t.id) ? ' on' : ''}" data-ut="${esc(t.id)}">${tIco(t)}${esc(t.name)}</span>`).join('');
   $('#game').innerHTML = `<div class="gd">
     <div class="ghero"><img src="${CDN}/${id}/library_hero.jpg" onerror="this.onerror=null;this.src='${CDN}/${id}/header.jpg'" alt="">
       <div class="gtitle"><h3>${esc(d?.name || g.name)}</h3><div>${by}${inf.mc ? ` · <span class="mc">Metacritic ${inf.mc}</span>` : ''}</div></div>
@@ -845,7 +845,7 @@ function pruneOwned() {   // купил — из вишлиста убираем
   for (const k of Object.keys(state.wish.gone)) if (owned(+k)) delete state.wish.gone[k];
   if (n) { changed(); status(`куплено — убрано из вишлиста: ${n}`); }
 }
-const utagCounts = ids => state.utags.map(t => ['#' + t.name, ids.filter(id => hasTag(id, t.id)).length, (t.hide ? '🔒 ' : t.cat ? '☁ ' : '') + t.name]);
+const utagCounts = ids => state.utags.map(t => ['#' + t.name, ids.filter(id => hasTag(id, t.id)).length, (t.hide || t.cat || t.local ? tIco(t) : '') + t.name]);
 function storeTagCounts(ids) {
   const c = {}; for (const id of ids) for (const t of state.wgames.get(id)?.tags || []) c[t] = (c[t] || 0) + 1;
   return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 80);
@@ -953,6 +953,7 @@ function addWish(id, name, hide) {
 
 /* --- свои теги: диалог --- */
 let tagIds = [];
+const tIco = t => t.hide ? '🔒 ' : t.local ? '🚫 ' : t.cat ? '☁ ' : '# ';
 function openTags(ids) { tagIds = ids; $('#tagNew').value = ''; drawTags(); $('#tagDlg').showModal(); }
 function drawTags() {
   $('#tagTitle').textContent = tagIds.length ? `Теги для ${tagIds.length} ${tagIds.length === 1 ? 'игры' : 'игр'}` : 'Мои теги';
@@ -961,7 +962,8 @@ function drawTags() {
     const n = tagIds.filter(id => hasTag(id, t.id)).length;
     const r = document.createElement('label'); r.className = 'tr';
     r.innerHTML = `${tagIds.length ? `<input type="checkbox" data-c="${esc(t.id)}"${n && n === tagIds.length ? ' checked' : ''}>` : ''}<span class="tn"></span>
-      <small>${t.hide ? '🔒 не держать в вишлисте Steam' : t.cat ? '☁ категория вишлиста Steam' : ''}</small>
+      <small>${t.hide ? '🔒 не держать в вишлисте Steam' : t.local ? '🚫 не в Steam (хранится в Steam Lists)' : t.cat ? '☁ категория вишлиста Steam' : ''}</small>
+      ${t.hide ? '' : `<button type="button" data-l="${esc(t.id)}" title="${t.local ? 'Сейчас не уходит в Steam. Нажми — будет синхронизироваться со Steam как категория' : 'Сейчас уходит в Steam. Нажми — тег останется в Steam Lists на всех устройствах, но в Steam не попадёт'}">${t.local ? '🚫' : '☁'}</button>`}
       <button type="button" data-r="${esc(t.id)}" title="Переименовать">✎</button>${t.hide ? '' : `<button type="button" data-d="${esc(t.id)}" title="Удалить тег">✕</button>`}`;
     r.querySelector('.tn').textContent = t.name;
     const cb = r.querySelector('input'); if (cb) cb.indeterminate = n > 0 && n < tagIds.length;
@@ -974,7 +976,17 @@ $('#tagList').addEventListener('change', e => {
   changed(); render(); drawTags();
 });
 $('#tagList').addEventListener('click', e => {
-  const r = e.target.closest('[data-r]'), d = e.target.closest('[data-d]');
+  const r = e.target.closest('[data-r]'), d = e.target.closest('[data-d]'), l = e.target.closest('[data-l]');
+  if (l) {
+    e.preventDefault(); const t = utag(l.dataset.l);
+    if (t.local) delete t.local;   // при следующей «⇄ Steam» станет категорией (если им помечены игры из вишлиста Steam)
+    else {
+      if (t.cat && !confirm(`Не отправлять «${t.name}» в Steam? Тег останется в Steam Lists на всех устройствах.\nКатегория в вишлисте Steam останется как есть (удаляется в самом Steam), но синхронизироваться с ней тег больше не будет.`)) return;
+      if (t.cat) { state.wish.ignoreCats[t.cat] = 1; delete t.cat; }
+      t.local = true;
+    }
+    changed(); render(); drawTags();
+  }
   if (r) {
     e.preventDefault(); const t = utag(r.dataset.r); const n = prompt('Название тега', t.name); if (!n || !n.trim()) return;
     if (state.utags.some(x => x !== t && norm(x.name) === norm(n))) return alert('Такой тег уже есть.');
@@ -993,7 +1005,7 @@ $('#tagList').addEventListener('click', e => {
 $('#tagAdd').onclick = () => {
   const v = $('#tagNew').value.trim(); if (!v) return;
   if (state.utags.some(t => norm(t.name) === norm(v))) return alert('Такой тег уже есть.');
-  const t = { id: uid(), name: v }; state.utags.push(t);
+  const t = { id: uid(), name: v }; if ($('#tagLocal').checked) t.local = true; state.utags.push(t);
   for (const id of tagIds) setTag(id, t.id, true);
   $('#tagNew').value = ''; changed(); render(); drawTags();
 };
@@ -1188,6 +1200,7 @@ function mergeSteam(cats, items) {
     if (ign[cid]) continue;
     let t = state.utags.find(x => x.cat === cid);
     if (!t) {
+      if (state.utags.some(x => x.local && norm(x.name) === norm(name))) { ign[cid] = 1; continue; }   // одноимённый тег «не в Steam»
       t = state.utags.find(x => !x.cat && !x.hide && norm(x.name) === norm(name));
       if (t) t.cat = cid; else state.utags.push(t = { id: uid(), name, cat: cid });
     } else if (t.name !== name) {
@@ -1213,7 +1226,7 @@ function mergeSteam(cats, items) {
   for (const [cid, a] of Object.entries(add)) ops.push({ m: SETCAT, p: { appids: a, categoryid: cid }, cat: cid, apps: a, on: true });
   for (const [cid, a] of Object.entries(rem)) ops.push({ m: SETCAT, p: { appids: a, categoryid: cid, remove: true }, cat: cid, apps: a, on: false });
   // свои теги без категории → создать категорию в Steam, если ими помечены игры из вишлиста Steam
-  for (const t of state.utags) if (!t.cat && !t.hide) {
+  for (const t of state.utags) if (!t.cat && !t.hide && !t.local) {
     const a = [...sApps].filter(x => !isHidden(x) && hasTag(x, t.id));
     if (a.length) ops.push({ m: SETCAT, p: { appids: a, category_name: t.name }, tag: t, apps: a, on: true });
   }
