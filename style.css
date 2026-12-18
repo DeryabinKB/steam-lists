@@ -262,4 +262,5 @@ a.bmk{display:inline-block;text-decoration:none;padding:4px 12px;border-radius:6
   .g.w a.inf,.g.w a.unw{grid-area:1/3}
   .g.w a.unw{grid-area:2/3;font-size:11px;padding:4px}
 }
+.g .num small.acq{color:#7f9a6a;margin-top:1px}
 #qr svg{background:#fff;border-radius:8px;display:block;margin:8px auto;width:min(420px,100%);height:auto}

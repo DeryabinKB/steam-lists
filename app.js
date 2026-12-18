@@ -27,7 +27,9 @@ const state = {
   gtags: LS.get('gtags', {}),// appid -> [id тега]
   prices: LS.get('prices', null), // prices.json: цены и скидки игр вишлиста
   wgames: new Map(),         // appid -> игра вишлиста (собирается из wish + prices)
+  acq: LS.get('acq', null),  // acquired.json: когда игра добавлена в библиотеку {apps:{appid: unix}, pk:{пакет:{n,a}}}
 };
+const acqOf = id => state.acq?.apps?.[id] || 0;
 // вишлист: items — что в нём есть (своё и из Steam), gone — убрано здесь, но ещё лежит в вишлисте Steam,
 // steam — снимок вишлиста Steam с прошлой синхронизации (база для слияния категорий), cc/cc2 — регион цен и запасной
 function normWish(w) {
@@ -100,7 +102,8 @@ async function pull() {
   if (!cfg.repo || !cfg.token) { status('настрой репо ⚙'); return; }
   try {
     status('загружаю…');
-    const [lib, lists, prices] = await Promise.all([load('library.json'), load('lists.json'), load('prices.json')]);
+    const [lib, lists, prices, acq] = await Promise.all([load('library.json'), load('lists.json'), load('prices.json'), load('acquired.json')]);
+    if (acq) { state.acq = acq; LS.set('acq', acq); }
     if (lib) { LS.set('library', lib); setLibrary(lib); }
     if (lists && !state.dirty) {
       state.lists = lists.lists || []; state.pins = lists.pins || {};
@@ -202,7 +205,8 @@ function visible() {
     hours: (a, b) => (G(b).hours || 0) - (G(a).hours || 0),
     last: (a, b) => (G(b).last || 0) - (G(a).last || 0),
     ach: (a, b) => (achPct(G(b)) ?? -1) - (achPct(G(a)) ?? -1),
-    added: (a, b) => (G(b).added || 0) - (G(a).added || 0),
+    acq: (a, b) => acqOf(b) - acqOf(a) || (G(a).name || '').localeCompare(G(b).name || ''),
+    added:(a, b) => (G(b).added || 0) - (G(a).added || 0),
     price: (a, b) => (G(a).p ?? 1e15) - (G(b).p ?? 1e15),
     disc: (a, b) => (G(b).d || 0) - (G(a).d || 0) || (G(a).p ?? 1e15) - (G(b).p ?? 1e15),
     rel: (a, b) => (G(b).rel || 0) - (G(a).rel || 0),
@@ -326,7 +330,7 @@ function render() {
     d.innerHTML = `<img loading="lazy" alt="" src="${CDN}/${id}/capsule_184x69.jpg" data-alt="${g.img || ''}" onerror="imgFail(this, ${id})">
       <div class="t"><div class="nm"></div><div class="meta"></div><div class="chips"></div></div>
       ${p !== null ? `<button type="button" class="ach" aria-label="Открыть достижения: ${g.ach[0]} из ${g.ach[1]}"><span class="lbl">${p === 100 ? '🏆 ' : ''}${g.ach[0]}/${g.ach[1]} · ${p}%</span><span class="bar"><i style="width:${p}%"></i></span></button>` : '<span class="achSpacer"></span>'}
-      <div class="num"><b>${g.hours ? g.hours.toFixed(1) : '—'}</b>${g.hours ? ' ч' : ''}<small>${date(g.last)}</small></div>
+      <div class="num"><b>${g.hours ? g.hours.toFixed(1) : '—'}</b>${g.hours ? ' ч' : ''}<small title="Последний запуск">${date(g.last)}</small>${acqOf(id) ? `<small class="acq" title="Добавлена в библиотеку ${date(acqOf(id))}">куплена ${new Date(acqOf(id) * 1000).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: '2-digit' })}</small>` : ''}</div>
       <button class="inf" title="Об игре и ачивки">ⓘ</button><a class="play" href="steam://run/${id}" title="Запустить в Steam">▶</a>`;
     d.querySelector('.nm').textContent = g.name;
     d.querySelector('.meta').textContent = (g.genres || []).slice(0, 3).join(' · ');
@@ -652,6 +656,7 @@ function drawGame(g, d) {
     <div class="gbody">
       ${inf.desc ? `<p class="gdesc">${esc(unent(inf.desc))}</p>` : ''}
       <div class="gstats"><span><b>${g.hours ? g.hours.toFixed(1) : '0'}</b> ч</span>${g.last ? `<span>последний запуск <b>${fmtDate(g.last)}</b></span>` : '<span>не запускал</span>'}
+        ${acqOf(id) ? `<span>в библиотеке с <b>${fmtDate(acqOf(id))}</b></span>` : ''}
         ${p !== null ? `<button type="button" class="gach" data-ach-jump>Ачивки <b>${done}/${ach.length}</b> · ${p}%</button>` : ''}</div>
       ${p !== null ? `<div class="bar big"><i style="width:${p}%"></i></div>` : ''}
       <div class="glinks"><a class="primary" href="steam://run/${id}">▶ Играть</a>
@@ -846,7 +851,7 @@ function storeTagCounts(ids) {
   return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 80);
 }
 const SORTS = {
-  lib: [['order', 'Мой порядок'], ['name', 'По названию'], ['hours', 'По часам'], ['last', 'Последний запуск'], ['ach', 'По ачивкам']],
+  lib: [['order', 'Мой порядок'], ['name', 'По названию'], ['hours', 'По часам'], ['last', 'Последний запуск'], ['acq', 'Дата добавления'], ['ach', 'По ачивкам']],
   wish: [['added', 'Недавно добавленные'], ['disc', 'Сначала скидки'], ['price', 'Сначала дешёвые'], ['name', 'По названию'], ['rel', 'По дате выхода'], ['rev', 'По отзывам']],
 };
 function setSorts(kind) {
@@ -1032,7 +1037,7 @@ const bridge = { win: null, sid: null, app: 0, pend: new Map(), n: 0 };
 window.addEventListener('message', e => {
   if (e.origin !== STORE || !bridge.win || e.source !== bridge.win) return;
   const d = e.data, p = d && bridge.pend.get(d.id); if (!p) return;
-  bridge.pend.delete(d.id); if (d.sid) bridge.sid = d.sid;
+  bridge.pend.delete(d.id); if (d.sid) bridge.sid = d.sid; bridge.v = d.v || 1;
   if (d.err) p.no(new Error(d.err)); else p.ok(d.r || {});
 });
 function viaBridge(m, p, post) {
@@ -1186,11 +1191,70 @@ async function syncSteam() {
     Object.assign(got, await fetchItems(viaBridge, wishIds().filter(id => !got[id])));
     await mergePrices(got, viaBridge);
     render();
+    let acqMsg = '';
+    if (needAcq()) try { acqMsg = await syncAcquired(); } catch (e) { acqMsg = ' · ⚠ даты покупки: ' + e.message; }
     const out = steamOutIds().length;
-    status(`✓ Steam: в вишлисте ${items.length}` + (res.added ? `, новых ${res.added}` : '') + (res.removed ? `, убрано ${res.removed}` : '') + (res.ops.length ? `, изменений категорий ${res.ops.length}` : '') + (out ? ` · 🧹 убрать из Steam: ${out}` : ''));
+    status(`✓ Steam: в вишлисте ${items.length}` + (res.added ? `, новых ${res.added}` : '') + (res.removed ? `, убрано ${res.removed}` : '') + (res.ops.length ? `, изменений категорий ${res.ops.length}` : '') + (out ? ` · 🧹 убрать из Steam: ${out}` : '') + acqMsg);
   } catch (e) { status('⚠ ' + e.message); alert('Синхронизация со Steam прервана: ' + e.message); }
   finally { wsyncing = false; btns.forEach(b => b.classList.remove('busy')); }
 }
+/* --- когда игра добавлена в библиотеку: страница «Лицензии и активации ключей» аккаунта (дата + название пакета),
+   список своих пакетов (dynamicstore/userdata) и состав пакетов (IStoreBrowseService) → acquired.json --- */
+const MON = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+function parseLicDate(s) {
+  let m = s.match(/(\d{1,2})\s+([A-Za-z]{3})[a-z]*\.?,?\s+(\d{4})/);
+  if (m && m[2].toLowerCase() in MON) return Date.UTC(+m[3], MON[m[2].toLowerCase()], +m[1]) / 1000;
+  m = s.match(/([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(\d{4})/);
+  if (m && m[1].toLowerCase() in MON) return Date.UTC(+m[3], MON[m[1].toLowerCase()], +m[2]) / 1000;
+  return 0;
+}
+function parseLicenses(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html'), rows = [];
+  for (const tr of doc.querySelectorAll('.account_table tr')) {
+    const td = tr.querySelectorAll('td'); if (td.length < 2) continue;
+    const t = parseLicDate(td[0].textContent); if (!t) continue;
+    const pid = +((td[1].innerHTML.match(/RemoveFreeLicense\(\s*(\d+)/) || [])[1] || 0);
+    td[1].querySelectorAll('.free_license_remove_link').forEach(x => x.remove());
+    rows.push({ t, n: td[1].textContent.replace(/\s+/g, ' ').trim(), pid });
+  }
+  return rows;
+}
+const libGames = () => [...state.games.values()].filter(g => !g.stub);
+// раз в 12 часов или когда в библиотеке появились игры без даты
+const needAcq = () => !state.acq?.updated || Date.now() - Date.parse(state.acq.updated) > 12 * 3600e3 || libGames().filter(g => !acqOf(g.appid)).length > (state.acq.miss ?? 1e9);
+async function syncAcquired() {
+  if ((bridge.v || 1) < 2) throw new Error('закладка «⇄ Steam Lists» старая — перетащи её на панель закладок заново (⚙)');
+  status('Steam: лицензии…');
+  const page = async path => { const r = await viaBridge('page', { path }); if (r.status !== 200) throw new Error(`${path}: ${r.status}`); return r.text; };
+  const rows = parseLicenses(await page('/account/licenses/?l=english'));
+  if (!rows.length) throw new Error('не вижу лицензий — ты вошёл в магазин Steam?');
+  const owned = [].concat(JSON.parse(await page('/dynamicstore/userdata/')).rgOwnedPackages || []);
+  const A = { ...(state.acq || {}) }; A.pk = { ...(A.pk || {}) };
+  const need = owned.filter(p => !A.pk[p]);
+  for (let i = 0; i < need.length; i += 50) {
+    status(`Steam: состав пакетов ${Math.min(i + 50, need.length)}/${need.length}…`);
+    const chunk = need.slice(i, i + 50);
+    const r = await viaBridge('IStoreBrowseService/GetItems', { ids: chunk.map(packageid => ({ packageid })), context: { language: 'english', country_code: 'US', steam_realm: 1 }, data_request: {} });
+    for (const si of r.store_items || []) A.pk[si.id] = { n: si.name || '', a: si.included_appids || [] };
+    for (const p of chunk) A.pk[p] ||= { n: '', a: [] };
+  }
+  // пакет → игры: по номеру (бесплатные лицензии), по точному названию пакета, иначе по названию игры
+  const byName = {}; for (const v of Object.values(A.pk)) if (v.n && v.a.length) (byName[norm(v.n)] ||= []).push(...v.a);
+  const lib = libGames(), libIds = new Set(lib.map(g => g.appid)), libByName = {};
+  for (const g of lib) libByName[norm(g.name)] = g.appid;
+  const apps = {};
+  for (const r of rows) {
+    let list = r.pid && A.pk[r.pid]?.a?.length ? A.pk[r.pid].a : byName[norm(r.n)];
+    if (!list?.length) { const id = libByName[norm(r.n)] || libByName[norm(r.n.replace(/\s*(?:[-–:(]|\b(?:retail|steam store|edition|complimentary|limited)\b).*$/i, ''))]; list = id ? [id] : []; }
+    for (const a of list) if (libIds.has(a) && (!apps[a] || r.t < apps[a])) apps[a] = r.t;
+  }
+  A.apps = apps; A.updated = new Date().toISOString(); A.miss = lib.filter(g => !apps[g.appid]).length;
+  state.acq = A; LS.set('acq', A);
+  if (cfg.repo && cfg.token) await store('acquired.json', A, 'Даты добавления игр').catch(e => status('⚠ ' + e.message));
+  render();
+  return ` · даты покупки: ${Object.keys(apps).length} из ${lib.length}`;
+}
+
 function bridgeHelp() { $('#bridgeDlg').showModal(); }
 $('#openStore').onclick = () => { window.open(STORE + '/wishlist/', '_blank'); };
 // приложение открыто закладкой со страницы магазина
@@ -1218,7 +1282,8 @@ function steamBridge(APP) {
   }
   var el = document.getElementById('application_config');
   var rd = function (k) { try { return JSON.parse(el.getAttribute('data-' + k)) || {}; } catch (x) { return {}; } };
-  var sid = rd('userinfo').steamid || '', T = rd('store_user_config').webapi_token || '';
+  var ui = rd('userinfo'), sid = ui.steamid || '', lt = rd('loyalty_webapi_token');
+  var T = (typeof lt === 'string' ? lt : '') || rd('store_user_config').webapi_token || '';
   var app = (location.pathname.match(/^\/app\/(\d+)/) || [])[1] || '';
   var w = window.open(APP + '?bridge=' + app, 'steamlists_bridge');
   if (!w) { alert('Steam Lists: браузер заблокировал окно. Разреши всплывающие окна для store.steampowered.com и нажми ещё раз.'); return; }
@@ -1228,15 +1293,37 @@ function steamBridge(APP) {
   addEventListener('message', async function (e) {
     var q = e.data;
     if (e.origin !== ORIGIN || e.source !== window.__slW || !q || !q.id) return;
-    var reply = function (o) { o.id = q.id; o.sid = sid; e.source.postMessage(o, ORIGIN); };
+    var reply = function (o) { o.id = q.id; o.sid = sid; o.v = 2; e.source.postMessage(o, ORIGIN); };
     try {
       if (q.m === 'search') {
         var s = await fetch('/api/storesearch/?' + new URLSearchParams({ term: (q.p && q.p.term) || '', cc: (q.p && q.p.cc) || 'RU', l: 'russian' }));
         return reply({ r: await s.json() });
       }
+      if (q.m === 'page') {
+        var path = String((q.p && q.p.path) || '');
+        if (!/^\/(account\/licenses\/|dynamicstore\/userdata\/)/.test(path)) throw new Error('страница не разрешена: ' + path);
+        var pg = await fetch(path, { credentials: 'include' });
+        return reply({ r: { status: pg.status, text: await pg.text() } });
+      }
       if (!(q.m in ALLOW)) throw new Error('запрос не разрешён: ' + q.m);
-      if (!T) { try { var j = await (await fetch('/pointssummary/ajaxgetasyncconfig', { credentials: 'include' })).json(); T = (j.data && j.data.webapi_token) || ''; } catch (x) {} }
-      if (!T) throw new Error('войди в аккаунт в магазине Steam и нажми закладку ещё раз');
+      if (!T) {
+        try {
+          var rr = await fetch('/pointssummary/ajaxgetasyncconfig', { credentials: 'include' });
+          if ((rr.headers.get('content-type') || '').indexOf('json') >= 0) { var j = await rr.json(); T = (j.data && j.data.webapi_token) || ''; }
+        } catch (x) {}
+      }
+      if (!T) {   // на новых страницах (вишлист) токена может не быть — берём с главной магазина
+        try {
+          var h = await (await fetch('/', { credentials: 'include' })).text();
+          var mt = h.match(/webapi_token(?:&quot;|")\s*:\s*(?:&quot;|")([\w.\-]{20,})/) || h.match(/loyalty_webapi_token="&quot;([\w.\-]{20,})&quot;"/);
+          if (mt) T = mt[1];
+          if (!sid) { var ms = h.match(/steamid(?:&quot;|")\s*:\s*(?:&quot;|")(\d{17})/); if (ms) sid = ms[1]; }
+          if (/logged_in(?:&quot;|")\s*:\s*true/.test(h)) ui.logged_in = true; else if (/logged_in(?:&quot;|")\s*:\s*false/.test(h)) ui.logged_in = false;
+        } catch (x) {}
+      }
+      if (!T) throw new Error(ui.logged_in === false
+        ? 'в этом браузере ты не вошёл в магазин Steam (вход в программе Steam не считается). Открой store.steampowered.com, нажми «Войти» справа сверху, потом снова закладку'
+        : 'Steam не выдал токен. Обнови страницу магазина (F5) и нажми закладку ещё раз');
       var body = new URLSearchParams({ access_token: T, input_json: JSON.stringify(q.p || {}) });
       var url = 'https://api.steampowered.com/' + q.m + '/v1/';
       var r = ALLOW[q.m] ? await fetch(url, { method: 'POST', body: body }) : await fetch(url + '?' + body);
