@@ -1307,19 +1307,41 @@ function steamBridge(APP) {
       }
       if (!(q.m in ALLOW)) throw new Error('запрос не разрешён: ' + q.m);
       if (!T) {   // токен ищем по очереди: эта страница, ajax-конфиг, главная, магазин очков
-        var D = [], tok = function (h) { var m = String(h).match(/webapi_token(?:&quot;|[^\w.\-]){1,24}([\w\-]{10,}\.[\w\-]{10,}\.[\w\-]{10,})/); return m ? m[1] : ''; };
+        var D = [], NJ = 0, NR = 0;
+        var jwt = function (h) {   // любой JWT Steam: sub = steamid, aud web:*, не истёк (имя ключа не важно)
+          var a = String(h).match(/ey[\w\-]{8,}\.ey[\w\-]{8,}\.[\w\-]{8,}/g) || [], best = '', any = '';
+          NR += a.length;
+          for (var k = 0; k < a.length; k++) {
+            try {
+              var b = a[k].split('.')[1].replace(/-/g, '+').replace(/_/g, '/'); b += '===='.slice(0, (4 - b.length % 4) % 4);
+              var p = JSON.parse(atob(b)), aud = [].concat(p.aud || []);
+              if (!/^\d{17}$/.test(p.sub) || (sid && p.sub !== sid) || (p.exp && p.exp * 1000 < Date.now() + 60000)) continue;
+              NJ++; any = any || a[k];
+              if (aud.indexOf('web:store') >= 0) { best = a[k]; break; }
+              if (!best && aud.some(function (x) { return /^web/.test(x); })) best = a[k];
+            } catch (x) {}
+          }
+          best = best || any;
+          if (best && !sid) sid = JSON.parse(atob(best.split('.')[1].replace(/-/g, '+').replace(/_/g, '/') + '===='.slice(0, (4 - best.split('.')[1].length % 4) % 4))).sub;
+          return best;
+        };
+        var keys = function (h) { var u = {}; (String(h).match(/[A-Za-z_]*(?:token|wapit)[A-Za-z_]*/gi) || []).forEach(function (x) { u[x] = 1; }); return Object.keys(u).slice(0, 10).join(',') || '-'; };
+        var tok = function (h) { var m = String(h).match(/webapi_token(?:&quot;|[^\w.\-]){1,24}([\w\-]{10,}\.[\w\-]{10,}\.[\w\-]{10,})/); return (m ? m[1] : '') || jwt(h); };
+        try { Object.keys(window).forEach(function (k) { if (!T && /token|wapi/i.test(k) && typeof window[k] === 'string') T = jwt(window[k]); }); } catch (x) {}
+        if (T) D.push('window:да');
         var look = function (h) {
           if (!sid) { var ms = String(h).match(/steamid(?:&quot;|"|\\")\s*:\s*(?:&quot;|"|\\")(\d{17})/); if (ms) sid = ms[1]; }
           if (/logged_in(?:&quot;|"|\\")\s*:\s*true/.test(h)) ui.logged_in = true; else if (ui.logged_in == null && /logged_in(?:&quot;|"|\\")\s*:\s*false/.test(h)) ui.logged_in = false;
         };
-        T = tok(document.documentElement.innerHTML); look(document.documentElement.innerHTML); D.push('стр:' + (T ? 'да' : 'нет'));
+        var dh = document.documentElement.innerHTML;
+        if (!T) { NJ = NR = 0; T = tok(dh); look(dh); D.push('стр:' + (T ? 'да' : 'нет') + ' jwt' + NJ + '/' + NR + ' ' + keys(dh)); }
         var SRC = ['/pointssummary/ajaxgetasyncconfig', '/', '/points/shop/'];
         for (var i = 0; i < SRC.length && !T; i++) {
           try {
             var rr = await fetch(SRC[i], { credentials: 'include' }), tx = await rr.text();
             try { var j = JSON.parse(tx); T = (j && j.data && j.data.webapi_token) || ''; } catch (x) {}
-            T = T || tok(tx); look(tx);
-            D.push(SRC[i] + ':' + rr.status + (rr.redirected ? '→' + new URL(rr.url).pathname : '') + ' ' + ((rr.headers.get('content-type') || '').split(';')[0]) + ' ' + tx.length + (T ? ' да' : /webapi_token/.test(tx) ? ' есть-ключ' : ''));
+            NJ = NR = 0; T = T || tok(tx); look(tx);
+            D.push(SRC[i] + ':' + rr.status + (rr.redirected ? '→' + new URL(rr.url).pathname : '') + ' ' + ((rr.headers.get('content-type') || '').split(';')[0]) + ' ' + tx.length + (T ? ' да' : ' jwt' + NJ + '/' + NR + ' ' + keys(tx)));
           } catch (x) { D.push(SRC[i] + ':' + ((x && x.message) || x)); }
         }
         if (!T) throw new Error((ui.logged_in === false
