@@ -244,7 +244,7 @@ if ($Export) {
   $json = '[' + (($out | ForEach-Object { '[' + ($_[0] | ConvertTo-Json) + ',' + ($_[1] | ConvertTo-Json -Compress -Depth 5) + ']' }) -join ',') + ']'
   [IO.File]::WriteAllText($nsFile, $json, $utf8)
   if (Test-Path $nsVerFile) { [IO.File]::WriteAllText($nsVerFile, "[[1,`"$ver`"]]", $utf8) }
-  if ($listsChanged) { GhPut 'lists.json' ($lf.data | ConvertTo-Json -Depth 6) 'steam-sync: id коллекций Steam' }
+  if ($listsChanged) { GhPut 'lists.json' ($lf.data | ConvertTo-Json -Depth 10) 'steam-sync: id коллекций Steam' }
   Write-Host "Готово: записано списков в Steam: $n. Проверь коллекции в Steam." -ForegroundColor Green
   if ($wasRunning) { Write-Host "Запускаю Steam…"; Start-Process $steamExe }
   Write-Host "Если что-то не так: закрой Steam и скопируй бэкап обратно в $nsFile"
@@ -624,6 +624,77 @@ if ($pending.Count) {
     Write-Host "Карточки отправлены." -ForegroundColor Green
   } catch { Write-Host "Карточки отправлены не все ($($pending.Count) осталось) — догрузятся при следующем запуске. $($_.Exception.Message)" -ForegroundColor Yellow }
 }
+# 7) вишлист приложения: цены и скидки из магазина (IStoreBrowseService, ключ не нужен) → prices.json
+function WishStoreItem($si, $cc) {
+  $b = $si.best_purchase_option; $a = $si.assets; $rl = $si.release; $rs = $null; if ($si.reviews) { $rs = $si.reviews.summary_filtered }
+  $img = ''; if ($a -and $a.asset_url_format -and $a.small_capsule) { $img = 'https://shared.akamai.steamstatic.com/store_item_assets/' + ([string]$a.asset_url_format).Replace('${FILENAME}', [string]$a.small_capsule) }
+  $o = [ordered]@{ n = [string]$si.name; cc = $cc; free = [bool]$si.is_free; soon = [bool]$rl.is_coming_soon; p = $null; o = $null; d = 0; f = ''; fo = ''; e = 0
+    rel = 0; cs = [string]$rl.custom_release_date_message; tags = @($si.tags | Where-Object { $_ } | ForEach-Object { [int]$_.tagid }); rv = $null; img = $img }
+  if ($b) {
+    $o.p = [int64]$b.final_price_in_cents; $o.o = $(if ($b.original_price_in_cents) { [int64]$b.original_price_in_cents } else { [int64]$b.final_price_in_cents })
+    $o.d = [int]$b.discount_pct; $o.f = [string]$b.formatted_final_price; $o.fo = [string]$b.formatted_original_price
+    if ($b.active_discounts) { $o.e = [int64]@($b.active_discounts)[0].discount_end_date }
+  }
+  if ($rl.steam_release_date) { $o.rel = [int64]$rl.steam_release_date } elseif ($rl.original_release_date) { $o.rel = [int64]$rl.original_release_date }
+  if ($rs) { $o.rv = @([int]$rs.percent_positive, [int]$rs.review_count, [string]$rs.review_score_label) }
+  return [pscustomobject]$o
+}
+function WishGetItems($ids, $cc) {
+  $in = @{ ids = @($ids | ForEach-Object { @{ appid = [int]$_ } }); context = @{ language = 'russian'; country_code = $cc; steam_realm = 1 }
+    data_request = @{ include_basic_info = $true; include_assets = $true; include_release = $true; include_tag_count = 20; include_reviews = $true } } | ConvertTo-Json -Depth 5 -Compress
+  @((Invoke-RestMethod ('https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=' + [uri]::EscapeDataString($in))).response.store_items)
+}
+try {
+  $lw = GhGet 'lists.json'
+  $wish = if ($lw) { $lw.data.wish } else { $null }
+  $wi = @()
+  if ($wish) { foreach ($k in @('items', 'gone')) { if ($wish.$k) { $wi += @($wish.$k.PSObject.Properties.Name) } } }
+  $wi = @($wi | Where-Object { $_ -match '^\d+$' } | Select-Object -Unique)
+  if ($wi.Count) {
+    $cc1 = 'RU'; $cc2 = 'US'
+    if ($wish.cc) { $cc1 = [string]$wish.cc }; if ($null -ne $wish.cc2) { $cc2 = [string]$wish.cc2 }
+    Write-Host "Вишлист: цены и скидки ($($wi.Count) игр, регион $cc1)"
+    $pf = GhGet 'prices.json'
+    $P = if ($pf) { $pf.data } else { [pscustomobject]@{ version = 1 } }
+    foreach ($k in @('items', 'hist', 'tagNames')) { if ($null -eq $P.$k) { $P | Add-Member -Force $k ([pscustomobject]@{}) } }
+    $got = @{}
+    for ($i = 0; $i -lt $wi.Count; $i += 50) {
+      $chunk = @($wi[$i..([math]::Min($i + 49, $wi.Count - 1))]); $retry = @()
+      foreach ($si in (WishGetItems $chunk $cc1)) {
+        if (!$si) { continue }; $id = [string]$si.id
+        if ([int]$si.success -eq 1) { $got[$id] = WishStoreItem $si $cc1 }
+        elseif ($si.unvailable_for_country_restriction -and $cc2 -and $cc2 -ne $cc1) { $retry += $id }
+        else { $got[$id] = [pscustomobject]@{ n = [string]$si.name; na = $(if ($si.unvailable_for_country_restriction) { 'region' } else { 'gone' }) } }
+      }
+      if ($retry.Count) { foreach ($si in (WishGetItems $retry $cc2)) { if (!$si) { continue }; $id = [string]$si.id
+        $got[$id] = $(if ([int]$si.success -eq 1) { WishStoreItem $si $cc2 } else { [pscustomobject]@{ n = [string]$si.name; na = 'region' } }) } }
+      Start-Sleep -Milliseconds 400
+    }
+    $now = [int64]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+    foreach ($id in @($got.Keys)) {
+      $new = $got[$id]; $old = $P.items.$id
+      if ($new.na) {   # не продаётся — старые цены оставляем, только помечаем
+        if ($old) { $old | Add-Member -Force na $new.na; if (!$old.n) { $old | Add-Member -Force n $new.n }; $new = $old }
+      } elseif (!$new.n -and $old) { $new.n = $old.n }
+      $P.items | Add-Member -Force $id $new
+      if (!$new.na -and $null -ne $new.p) {   # история цен: только изменения
+        $h = @(); if ($P.hist.$id) { $h = @($P.hist.$id) }
+        $l = $null; if ($h.Count) { $l = $h[$h.Count - 1] }
+        if (!$l -or [int64]$l[1] -ne [int64]$new.p -or [int]$l[2] -ne [int]$new.d -or [string]$l[3] -ne [string]$new.cc) { $h += , @($now, $new.p, $new.d, $new.cc) }
+        if ($h.Count -gt 300) { $h = $h[($h.Count - 300)..($h.Count - 1)] }
+        $P.hist | Add-Member -Force $id $h
+      }
+    }
+    $needTags = $false
+    foreach ($pr in $P.items.PSObject.Properties) { foreach ($t in @($pr.Value.tags)) { if ($null -ne $t -and !$P.tagNames."$t") { $needTags = $true; break } }; if ($needTags) { break } }
+    if ($needTags) { try { foreach ($t in @((Invoke-RestMethod 'https://api.steampowered.com/IStoreService/GetTagList/v1/?language=russian').response.tags)) { $P.tagNames | Add-Member -Force ([string]$t.tagid) ([string]$t.name) } } catch {} }
+    $P | Add-Member -Force updated ((Get-Date).ToUniversalTime().ToString('o'))
+    GhPut 'prices.json' ($P | ConvertTo-Json -Depth 8 -Compress) "steam-sync: цены вишлиста ($($wi.Count))"
+    $sale = @($got.Values | Where-Object { $_.d -gt 0 }).Count
+    Write-Host "Вишлист: цены обновлены, со скидкой $sale." -ForegroundColor Green
+  }
+} catch { Write-Host "Цены вишлиста не обновились: $($_.Exception.Message)" -ForegroundColor Yellow }
+
 # запустили руками (не кнопкой из приложения) — открыть приложение
 if (!$Url) { try { Start-Process 'https://deryabinkb.github.io/steam-lists/' } catch {} }
 if ($todo.Count -gt $MaxNew) { Write-Host "Жанры получены не для всех ($($todo.Count - $MaxNew) осталось) — запусти ещё раз позже." -ForegroundColor Yellow }

@@ -29,6 +29,14 @@ export default {
     try {
       if (u.pathname === '/ping') return json({ ok: true });
 
+      // вишлист: цены/теги из магазина (без ключа) и поиск игр по названию
+      if (u.pathname === '/steam') {
+        const m = q.get('m') || '', p = JSON.parse(q.get('input_json') || '{}');
+        if (m === 'search') return json(await get(`https://store.steampowered.com/api/storesearch/?${new URLSearchParams({ term: String(p.term || ''), cc: String(p.cc || 'RU'), l: 'russian' })}`));
+        if (!['IStoreBrowseService/GetItems', 'IStoreService/GetTagList'].includes(m)) return json({ error: 'метод не разрешён' }, 400);
+        return json((await get(`${API}/${m}/v1/?input_json=${encodeURIComponent(JSON.stringify(p))}`)).response || {});
+      }
+
       // библиотека: игры, часы, последний запуск
       if (u.pathname === '/owned') {
         const r = await get(`${API}/IPlayerService/GetOwnedGames/v1/?key=${key}&steamid=${sid}&include_appinfo=1&include_played_free_games=1`);

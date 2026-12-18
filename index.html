@@ -13,7 +13,7 @@
 <div id="bg"><i></i><i></i></div>
 <header>
   <button id="menuBtn" class="icon" title="Списки">☰</button>
-  <input id="q" type="search" placeholder="Поиск: текст, tag:RPG, genre:Action, h>10, ach<100, played, new">
+  <input id="q" type="search" placeholder="Поиск: текст, tag:RPG, -tag:Horror, #мой-тег, h>10, sale, p<500">
   <select id="sort">
     <option value="order">Мой порядок</option>
     <option value="name">По названию</option>
@@ -42,6 +42,8 @@
       <button data-act="move" class="primary">➜ Переместить</button>
       <button data-act="copy">⧉ Копировать</button>
       <button data-act="remove">✕ Убрать из списка</button>
+      <button data-act="tags">🏷 Теги</button>
+      <button data-act="unwish">✕ Из вишлиста</button>
       <button data-act="top" title="В начало списка">⤒ Наверх</button>
       <button data-act="bottom" title="В конец списка">⤓ Вниз</button>
       <span class="sp"></span>
@@ -63,6 +65,11 @@
   <label>Адрес Worker (необязательно, для ⟳ без ПК)<input id="sWorker" placeholder="https://steam-lists.твой-логин.workers.dev"></label>
   <label>Пароль Worker (секрет ACCESS)<input id="sAccess" type="password" autocomplete="off"></label>
   <p class="hint">Как поставить Worker — в «?» → «Обновление без ПК». <button type="button" id="genAccess">🎲 Придумать пароль</button> <span id="genOut"></span></p>
+  <div class="row cc">
+    <label>Регион цен вишлиста<input id="sCC" maxlength="2" placeholder="RU"></label>
+    <label>Запасной регион<input id="sCC2" maxlength="2" placeholder="US"></label>
+  </div>
+  <p class="hint">Двухбуквенный код страны магазина (RU, KZ, US…). Если игра не продаётся в основном регионе, цена берётся из запасного (пусто — не брать).</p>
   <div class="row">
     <button value="save" class="primary">Сохранить</button>
     <button value="cancel">Закрыть</button>
@@ -76,12 +83,42 @@
   </div>
   <p class="hint" id="libInfo"></p>
   <hr>
+  <p class="hint">Связь с вишлистом Steam: перетащи эту кнопку на панель закладок → <a class="bmk primary" href="#">⇄ Steam Lists</a> и нажимай её на странице магазина Steam.</p>
+  <hr>
   <div class="row"><button type="button" id="qrBtn">📱 На телефон (QR)</button><button type="button" id="copyLink">📋 Скопировать ссылку настроек</button></div>
   <p class="hint" id="copyHint" hidden>Ссылка скопирована. На другом устройстве (ПК или телефон) открой её в браузере (или вставь в ⚙ → «Ссылка из QR»), а при первом запуске <code>sync.cmd</code> вставь её же вместо репо и токена. В ссылке твой токен: передавай только себе (флешка, менеджер паролей), не в общие чаты.</p>
   <div id="qrBox" hidden><p class="hint">Наведи камеру телефона и открой ссылку. В QR твой токен: никому не показывай и не фоткай.</p><div id="qr"></div></div>
 </form></dialog>
 
 <dialog id="game"></dialog>
+
+<dialog id="tagDlg"><form method="dialog">
+  <h3 id="tagTitle">Мои теги</h3>
+  <div id="tagList"></div>
+  <div class="row"><input id="tagNew" placeholder="Новый тег" autocomplete="off"><button type="button" id="tagAdd">+ Добавить</button></div>
+  <p class="hint">🔒 «Скрыто от Steam» — игра остаётся здесь, но не должна быть в вишлисте Steam (если она там есть, попадёт в «🧹 Убрать из Steam»). ☁ — тег связан с категорией вишлиста Steam. Свои теги для игр из вишлиста Steam при «⇄ Steam» становятся категориями там.</p>
+  <button value="" class="primary">Готово</button>
+</form></dialog>
+
+<dialog id="addDlg"><form method="dialog">
+  <h3>Добавить в вишлист</h3>
+  <label>Ссылка на игру в магазине Steam, её номер (appid) или название<input id="addQ" autocomplete="off" placeholder="https://store.steampowered.com/app/…"></label>
+  <label class="chk"><input type="checkbox" id="addHide" checked> 🔒 Скрыть от вишлиста Steam: только в этом приложении</label>
+  <div id="addRes"></div>
+  <div class="row"><button type="button" class="primary" id="addGo">Добавить</button><button value="">Закрыть</button></div>
+</form></dialog>
+
+<dialog id="bridgeDlg"><form method="dialog" class="help">
+  <h3>⇄ Связь с вишлистом Steam</h3>
+  <p>Вишлист и его категории Steam отдаёт только тому, кто вошёл в аккаунт. Поэтому связь идёт через закладку: её нажимают на странице магазина Steam в этом же браузере.</p>
+  <ol>
+    <li><b>Один раз:</b> перетащи мышкой эту кнопку на панель закладок → <a class="bmk primary" href="#">⇄ Steam Lists</a><br><span class="hint">Панели не видно? Ctrl+Shift+B.</span></li>
+    <li>Открой магазин Steam (ты должен быть в него залогинен) и нажми закладку. Откроется окно приложения, оно само заберёт вишлист с категориями, отправит туда твои теги и обновит цены.</li>
+    <li>Нажми закладку <b>на странице игры</b> — приложение предложит добавить её в приватный вишлист.</li>
+  </ol>
+  <p class="hint">Пароль и токен Steam приложение не видит и не хранит: запросы выполняет сама вкладка Steam, и только из короткого списка (чтение вишлиста, категории, цены). Убирать игры из вишлиста Steam она не умеет — это делаешь ты, по ссылкам в «🧹 Убрать из Steam».</p>
+  <div class="row"><button type="button" id="openStore" class="primary">Открыть магазин Steam</button><button value="">Закрыть</button></div>
+</form></dialog>
 
 <dialog id="help"><form method="dialog" class="help">
   <h3>Как пользоваться</h3>
@@ -113,8 +150,19 @@
     <li><b>Прогресс ачивок</b> (34/100) — где игра его отдаёт. Связь «счётчик → ачивка» берётся из файлов Steam на ПК, поэтому прогресс появляется после <code>sync.cmd</code> и только для игр, запускавшихся на этом ПК. Дальше цифры обновляет и ⟳. Сортировка «Ближе к получению».</li>
     <li><b>⚡ Умные списки</b> — сохранённый поиск, обновляются сами. Набери фильтр в поиске (и/или выбери теги) → слева «⚡ Умный список из поиска». ✎ — поменять название и фильтр. Вручную игры в них не кладутся, и в Steam они не выгружаются.</li>
   </ul>
+  <h4>🎁 Вишлист</h4>
+  <ul>
+    <li>Свой вишлист приложения: игры из вишлиста Steam плюс те, что добавлены только здесь. Видишь их ты один.</li>
+    <li><b>+ Добавить</b> — ссылка на игру в магазине, её номер или название (поиск по названию — когда есть связь со Steam). Галочка 🔒 — не держать игру в вишлисте Steam.</li>
+    <li><b>Цены и скидки:</b> цена, процент скидки, до какого числа, и минимальная цена за всё время, что приложение следит за игрой (🔥 — сейчас дешевле не было). Обновляются при «⇄ Steam», при каждом <code>sync.cmd</code> / «🖥 С ПК» и сами раз в 6 часов, если настроен Worker.</li>
+    <li><b>Свои теги</b> (строка «Мои» над списком, «🏷 Теги» у выделенных, или в карточке игры). При «⇄ Steam» категории вишлиста Steam становятся тегами, а твои теги для игр из вишлиста Steam — категориями там. Переименование и снятие тегов тоже синхронизируются.</li>
+    <li><b>🔒 Скрыто от Steam</b> — особый тег: игра остаётся здесь, но если она лежит в вишлисте Steam, то появится в «🧹 Убрать из Steam» со ссылкой. Открой и сними «В вишлисте» — после следующего «⇄ Steam» список очистится, а игра останется у тебя.</li>
+    <li><b>Фильтр по тегам:</b> клик по тегу — только с ним, второй клик — <b>без</b> него (красный), третий — сбросить. Можно сочетать сколько угодно.</li>
+    <li><b>⎙ HTML / PDF</b> — то, что сейчас видно по фильтрам, страницей для печати: «Сохранить как PDF» в окне печати или «Скачать .html». Например, без скрытых: дважды кликни «🔒 Скрыто от Steam», потом экспорт.</li>
+    <li>Купленная игра сама уходит из вишлиста.</li>
+  </ul>
   <h4>Поиск</h4>
-  <p><code>witcher</code> — по названию · <code>tag:RPG</code> · <code>genre:Экшен</code> · <code>h&gt;10</code> — больше 10 часов · <code>ach&lt;100</code> — ачивки не все · <code>played</code> / <code>new</code> — запускал / не запускал. Можно сочетать: <code>tag:coop new</code>. Теги под поиском кликабельны.</p>
+  <p><code>witcher</code> — по названию · <code>tag:RPG</code> · <code>genre:Экшен</code> · <code>#мой-тег</code> · минус впереди — «без»: <code>-tag:Horror</code>, <code>-#"Скрыто от Steam"</code> · <code>h&gt;10</code> — больше 10 часов · <code>ach&lt;100</code> — ачивки не все · <code>played</code> / <code>new</code> — запускал / не запускал. В вишлисте: <code>sale</code> — со скидкой, <code>d&gt;=50</code> — скидка от 50%, <code>p&lt;500</code> — дешевле 500. Можно сочетать: <code>tag:coop new</code>. Теги под поиском кликабельны.</p>
   <h4>Обновление без ПК (⟳)</h4>
   <p>Приложение само делает ⟳ при открытии, если с прошлого обновления прошло больше часа. Кнопка ⟳ сверху обновляет библиотеку, часы и ачивки прямо из приложения, хоть с телефона. Steam не пускает браузер к своему API, поэтому нужна бесплатная прокладка Cloudflare Worker (один раз, ~5 минут):</p>
   <ol>
