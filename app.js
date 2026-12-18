@@ -1048,6 +1048,73 @@ function viaBridge(m, p, post) {
     setTimeout(() => { if (bridge.pend.delete(id)) no(new Error('Steam не ответил. Вкладка магазина открыта? Нажми закладку ещё раз.')); }, 45000);
   });
 }
+/* --- protobuf: с конца 2026 вишлист Steam доступен только через /um/ магазина (по cookie входа, без токена),
+   а этот адрес понимает лишь двоичный protobuf. Схемы — из кода магазина (CWishlist_*). Типы: u=uint32/int32/enum, b=bool,
+   s=string, f=fixed64 (steamid), l=uint64 (id категорий, строкой), [t]=repeated, {…}=вложенное сообщение */
+const PB = (() => {
+  const CTX = { language: [1, 's'], country_code: [3, 's'] };
+  const CAT = { categoryid: [1, 'l'], name: [2, 's'], item_count: [3, 'u'] };
+  const S = {
+    'Wishlist/GetWishlistCategories': [{}, { categories: [1, [CAT]] }],
+    'Wishlist/GetWishlistSortedFiltered': [{ steamid: [1, 'f'], context: [2, CTX], start_index: [6, 'u'], page_size: [7, 'u'] },
+      { items: [1, [{ appid: [1, 'u'], priority: [2, 'u'], date_added: [3, 'u'], category_ids: [5, ['l']] }]] }],
+    'Wishlist/SetWishlistItemCategoryBulk': [{ appids: [1, ['u']], categoryid: [2, 'l'], category_name: [3, 's'], remove: [4, 'b'] },
+      { category: [1, CAT], appids_updated: [2, ['u']], appids_failed: [3, ['u']] }],
+    'Wishlist/RenameWishlistCategory': [{ categoryid: [1, 'l'], name: [2, 's'] }, CAT],
+  };
+  const vint = (o, n) => { n = BigInt.asUintN(64, BigInt(n)); do { let b = Number(n & 127n); n >>= 7n; o.push(n ? b | 128 : b); } while (n); };
+  const enc = (sch, v, o = []) => {
+    for (const [k, [no, t]] of Object.entries(sch)) {
+      const x = v[k]; if (x == null || x === '' || x === false) continue;
+      if (Array.isArray(t)) {
+        if (typeof t[0] === 'object') { for (const e of x) { const b = enc(t[0], e); vint(o, no * 8 + 2); vint(o, b.length); o.push(...b); } }
+        else { const b = []; for (const e of x) vint(b, e); vint(o, no * 8 + 2); vint(o, b.length); o.push(...b); }   // packed
+      } else if (typeof t === 'object') { const b = enc(t, x); vint(o, no * 8 + 2); vint(o, b.length); o.push(...b); }
+      else if (t === 's') { const b = new TextEncoder().encode(String(x)); vint(o, no * 8 + 2); vint(o, b.length); o.push(...b); }
+      else if (t === 'f') { vint(o, no * 8 + 1); let n = BigInt(x); for (let i = 0; i < 8; i++) { o.push(Number(n & 255n)); n >>= 8n; } }
+      else { vint(o, no * 8); vint(o, t === 'b' ? 1 : x); }
+    }
+    return o;
+  };
+  const dec = (sch, u, a = 0, z = u.length) => {
+    const by = {}, out = {};
+    for (const [k, [no, t]] of Object.entries(sch)) { by[no] = [k, t]; if (Array.isArray(t)) out[k] = []; }
+    const rv = () => { let n = 0n, s = 0n, b; do { b = u[a++]; n |= BigInt(b & 127) << s; s += 7n; } while (b & 128); return n; };
+    const prim = (t, n) => t === 'l' ? n.toString() : t === 'b' ? n !== 0n : Number(n);
+    while (a < z) {
+      const key = Number(rv()), no = key >> 3, wt = key & 7, f = by[no];
+      if (wt === 0) { const n = rv(); if (f) { const t = Array.isArray(f[1]) ? f[1][0] : f[1]; Array.isArray(f[1]) ? out[f[0]].push(prim(t, n)) : out[f[0]] = prim(t, n); } }
+      else if (wt === 1) { let n = 0n; for (let i = 7; i >= 0; i--) n = (n << 8n) | BigInt(u[a + i]); a += 8; if (f) out[f[0]] = n.toString(); }
+      else if (wt === 5) a += 4;
+      else if (wt === 2) {
+        const len = Number(rv()), e = a + len;
+        if (f) {
+          const rep = Array.isArray(f[1]), t = rep ? f[1][0] : f[1];
+          if (typeof t === 'object') { const m = dec(t, u, a, e); rep ? out[f[0]].push(m) : out[f[0]] = m; }
+          else if (t === 's') out[f[0]] = new TextDecoder().decode(u.subarray(a, e));
+          else { const s = a; while (a < e) out[f[0]].push(prim(t, rv())); a = s; }   // packed
+        }
+        a = e;
+      } else throw new Error('protobuf: неизвестный тип ' + wt);
+    }
+    return out;
+  };
+  const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(s); };
+  const unb64 = s => Uint8Array.from(atob(s || ''), c => c.charCodeAt(0));
+  const E = (sch, v) => b64(Uint8Array.from(enc(sch, v))), D = (sch, s) => dec(sch, unb64(s));
+  return { S, E, D, enc: (m, v) => E(S[m][0], v), dec: (m, s) => D(S[m][1], s) };
+})();
+// вызов метода вишлиста через закладку: /um/<Сервис>/<Метод>/ на магазине, с cookie входа
+async function viaUm(m, p, post) {
+  const path = m.replace(/^I(\w+)Service\//, '$1/');
+  if (!PB.S[path]) throw new Error('нет схемы для ' + m);
+  let r;
+  try { r = await viaBridge('um', { path, b64: PB.enc(path, p), post: !!post }); }
+  catch (e) { if (/не разрешён: um/.test(e.message)) throw new Error('закладка «⇄ Steam Lists» старая — удали её и перетащи на панель заново из ⚙'); throw e; }
+  if (r.status === 401 || r.status === 403) throw new Error('Steam не пустил (' + r.status + '): в этом браузере ты не вошёл в магазин Steam. Нажми «Войти» на store.steampowered.com и повтори');
+  if (r.status !== 200 || (r.eresult && r.eresult !== '1')) throw new Error(`Steam ответил ${r.status}${r.eresult ? ', код ' + r.eresult : ''} ${r.msg || ''} (${path})`);
+  return PB.dec(path, r.b64);
+}
 const viaWorker = (m, p) => wk('/steam', { m, input_json: JSON.stringify(p) });
 const bridgeOn = () => !!bridge.win && !bridge.win.closed;
 const channel = () => bridgeOn() ? viaBridge : cfg.worker && cfg.access ? viaWorker : null;
@@ -1165,12 +1232,12 @@ async function syncSteam() {
   try {
     const W = state.wish, cc = W.cc || 'RU';
     status('Steam: категории…');
-    const cats = (await viaBridge('IWishlistService/GetWishlistCategories', {})).categories || [];
+    const cats = (await viaUm('IWishlistService/GetWishlistCategories', {})).categories || [];
     const steamid = bridge.sid || LS.get('library', null)?.steamid;
     if (!steamid) throw new Error('не вижу аккаунт — войди в магазин Steam и нажми закладку ещё раз');
     const items = [];
     for (let start = 0; ; start += 100) {
-      const r = await viaBridge('IWishlistService/GetWishlistSortedFiltered', { steamid, context: ctx(cc), data_request: DR, start_index: start, page_size: 100 });
+      const r = await viaUm('IWishlistService/GetWishlistSortedFiltered', { steamid, context: ctx(cc), start_index: start, page_size: 100 });
       const got = r.items || []; items.push(...got); status(`Steam: вишлист ${items.length}…`);
       if (got.length < 100 || start > 20000) break;
     }
@@ -1178,7 +1245,7 @@ async function syncSteam() {
     let n = 0;
     for (const op of res.ops) {
       status(`Steam: отправляю теги ${++n}/${res.ops.length}…`);
-      const r = await viaBridge(op.m, op.p, true);
+      const r = await viaUm(op.m, op.p, true);
       if (op.tag) { const c = r.category; if (c?.categoryid != null) { op.tag.cat = String(c.categoryid); res.sCats[op.tag.cat] = c.name || op.tag.name; op.cat = op.tag.cat; } }
       if (op.ren) res.sCats[op.ren[0]] = op.ren[1];
       if (op.cat) for (const a of op.apps) { const s = new Set(res.sMap[a]); op.on ? s.add(op.cat) : s.delete(op.cat); res.sMap[a] = [...s]; }
@@ -1256,7 +1323,7 @@ async function syncAcquired() {
 }
 
 function bridgeHelp() { $('#bridgeDlg').showModal(); }
-$('#openStore').onclick = () => { window.open(STORE + '/wishlist/', '_blank'); };
+$('#openStore').onclick = () => { window.open(STORE + '/', '_blank'); };
 // приложение открыто закладкой со страницы магазина
 async function bridgeStart() {
   state.view = 'wish'; state.tags.clear(); state.ntags.clear(); render();
@@ -1274,26 +1341,41 @@ async function bridgeStart() {
 // для него только разрешённые запросы к API Steam. Токен Steam приложению не передаётся.
 function steamBridge(APP) {
   var ORIGIN = new URL(APP).origin;
-  var ALLOW = { 'IWishlistService/GetWishlistCategories': 0, 'IWishlistService/GetWishlistSortedFiltered': 0, 'IStoreBrowseService/GetItems': 0, 'IStoreService/GetTagList': 0,
-    'IWishlistService/SetWishlistItemCategoryBulk': 1, 'IWishlistService/AddWishlistItemCategory': 1, 'IWishlistService/RemoveWishlistItemCategory': 1, 'IWishlistService/RenameWishlistCategory': 1 };
+  var API = { 'IStoreBrowseService/GetItems': 1, 'IStoreService/GetTagList': 1 };
+  var UM = { 'Wishlist/GetWishlistCategories': 0, 'Wishlist/GetWishlistSortedFiltered': 0, 'Wishlist/SetWishlistItemCategoryBulk': 1, 'Wishlist/RenameWishlistCategory': 1 };
   if (location.hostname !== 'store.steampowered.com') {
-    if (confirm('Steam Lists: эта кнопка работает на сайте магазина Steam. Открыть его? Там нажми её ещё раз.')) location.href = 'https://store.steampowered.com/wishlist/';
+    if (confirm('Steam Lists: эта кнопка работает на сайте магазина Steam. Открыть его? Там нажми её ещё раз.')) location.href = 'https://store.steampowered.com/';
     return;
   }
   var el = document.getElementById('application_config');
-  var rd = function (k) { try { return JSON.parse(el.getAttribute('data-' + k)) || {}; } catch (x) { return {}; } };
-  var ui = rd('userinfo'), sid = ui.steamid || '', lt = rd('loyalty_webapi_token');
-  var T = (typeof lt === 'string' ? lt : '') || rd('store_user_config').webapi_token || '';
+  var ui = {}; try { ui = JSON.parse(el.getAttribute('data-userinfo')) || {}; } catch (x) {}
+  var sid = ui.steamid || (/^\d{17}$/.test(window.g_steamID) ? window.g_steamID : '');
+  if (!sid && +window.g_AccountID) try { sid = String(BigInt('76561197960265728') + BigInt(window.g_AccountID)); } catch (x) {}
   var app = (location.pathname.match(/^\/app\/(\d+)/) || [])[1] || '';
   var w = window.open(APP + '?bridge=' + app, 'steamlists_bridge');
   if (!w) { alert('Steam Lists: браузер заблокировал окно. Разреши всплывающие окна для store.steampowered.com и нажми ещё раз.'); return; }
   window.__slW = w;
-  if (window.__slOn) return;
-  window.__slOn = 1;
+  if (window.__slOn === 3) return;
+  window.__slOn = 3;
+  var umSend = function (path, b64) {
+    var h = { Accept: 'application/octet-stream' };
+    if (!UM[path]) return fetch('/um/' + path + '/?input_protobuf_encoded=' + encodeURIComponent(b64), { credentials: 'same-origin', headers: h });
+    h['Content-Type'] = 'application/octet-stream';
+    return fetch('/um/' + path + '/', { method: 'POST', credentials: 'same-origin', headers: h, body: Uint8Array.from(atob(b64), function (c) { return c.charCodeAt(0); }) });
+  };
+  var refresh = async function () {
+    try {
+      var a = await fetch('https://login.steampowered.com/jwt/ajaxrefresh', { method: 'POST', credentials: 'include', body: new URLSearchParams({ redir: location.href }) });
+      if (!a.ok) return false;
+      var j = await a.json(); if (!j.success || !j.login_url) return false;
+      var f = new URLSearchParams(); for (var k in j) if (typeof j[k] === 'string') f.append(k, j[k]);
+      return (await fetch(j.login_url, { method: 'POST', credentials: 'include', body: f })).ok;
+    } catch (x) { return false; }
+  };
   addEventListener('message', async function (e) {
     var q = e.data;
     if (e.origin !== ORIGIN || e.source !== window.__slW || !q || !q.id) return;
-    var reply = function (o) { o.id = q.id; o.sid = sid; o.v = 2; e.source.postMessage(o, ORIGIN); };
+    var reply = function (o) { o.id = q.id; o.sid = sid; o.v = 3; e.source.postMessage(o, ORIGIN); };
     try {
       if (q.m === 'search') {
         var s = await fetch('/api/storesearch/?' + new URLSearchParams({ term: (q.p && q.p.term) || '', cc: (q.p && q.p.cc) || 'RU', l: 'russian' }));
@@ -1305,60 +1387,20 @@ function steamBridge(APP) {
         var pg = await fetch(path, { credentials: 'include' });
         return reply({ r: { status: pg.status, text: await pg.text() } });
       }
-      if (!(q.m in ALLOW)) throw new Error('запрос не разрешён: ' + q.m);
-      if (!T) {   // токен ищем по очереди: эта страница, ajax-конфиг, главная, магазин очков
-        var D = [], NJ = 0, NR = 0;
-        var jwt = function (h) {   // любой JWT Steam: sub = steamid, aud web:*, не истёк (имя ключа не важно)
-          var a = String(h).match(/ey[\w\-]{8,}\.ey[\w\-]{8,}\.[\w\-]{8,}/g) || [], best = '', any = '';
-          NR += a.length;
-          for (var k = 0; k < a.length; k++) {
-            try {
-              var b = a[k].split('.')[1].replace(/-/g, '+').replace(/_/g, '/'); b += '===='.slice(0, (4 - b.length % 4) % 4);
-              var p = JSON.parse(atob(b)), aud = [].concat(p.aud || []);
-              if (!/^\d{17}$/.test(p.sub) || (sid && p.sub !== sid) || (p.exp && p.exp * 1000 < Date.now() + 60000)) continue;
-              NJ++; any = any || a[k];
-              if (aud.indexOf('web:store') >= 0) { best = a[k]; break; }
-              if (!best && aud.some(function (x) { return /^web/.test(x); })) best = a[k];
-            } catch (x) {}
-          }
-          best = best || any;
-          if (best && !sid) sid = JSON.parse(atob(best.split('.')[1].replace(/-/g, '+').replace(/_/g, '/') + '===='.slice(0, (4 - best.split('.')[1].length % 4) % 4))).sub;
-          return best;
-        };
-        var keys = function (h) { var u = {}; (String(h).match(/[A-Za-z_]*(?:token|wapit)[A-Za-z_]*/gi) || []).forEach(function (x) { u[x] = 1; }); return Object.keys(u).slice(0, 10).join(',') || '-'; };
-        var tok = function (h) { var m = String(h).match(/webapi_token(?:&quot;|[^\w.\-]){1,24}([\w\-]{10,}\.[\w\-]{10,}\.[\w\-]{10,})/); return (m ? m[1] : '') || jwt(h); };
-        try { Object.keys(window).forEach(function (k) { if (!T && /token|wapi/i.test(k) && typeof window[k] === 'string') T = jwt(window[k]); }); } catch (x) {}
-        if (T) D.push('window:да');
-        var look = function (h) {
-          if (!sid) { var ms = String(h).match(/steamid(?:&quot;|"|\\")\s*:\s*(?:&quot;|"|\\")(\d{17})/); if (ms) sid = ms[1]; }
-          if (ui.logged_in == null && /data-userinfo="\{&quot;logged_in&quot;:true/.test(h)) ui.logged_in = true; else if (ui.logged_in == null && /logged_in(?:&quot;|"|\\")\s*:\s*false/.test(h)) ui.logged_in = false;
-        };
-        var dh = document.documentElement.innerHTML;
-        if (!T) { NJ = NR = 0; T = tok(dh); look(dh); D.push('стр:' + (T ? 'да' : 'нет') + ' jwt' + NJ + '/' + NR + ' ' + keys(dh)); }
-        var tu = (dh.match(/TOKEN_URL(?:&quot;|"|\\")+\s*:\s*(?:&quot;|"|\\")+([^"&]+)/) || [])[1] || '';   // с конца 2026: /chat/clientjstoken
-        tu = tu.replace(/\\\//g, '/').replace(/^https:\/\/store\.steampowered\.com\/*/, '/');
-        var SRC = [/^\/[\w\/]+$/.test(tu) ? tu : '/chat/clientjstoken', '/pointssummary/ajaxgetasyncconfig', '/', '/points/shop/'];
-        if (SRC[0] !== '/chat/clientjstoken') SRC.splice(1, 0, '/chat/clientjstoken');
-        for (var i = 0; i < SRC.length && !T; i++) {
-          try {
-            var rr = await fetch(SRC[i], { credentials: 'include' }), tx = await rr.text();
-            try { var j = JSON.parse(tx); T = (j && ((j.data && j.data.webapi_token) || j.token)) || ''; if (j && j.logged_in === false) ui.logged_in = false; if (j && j.logged_in) ui.logged_in = true; if (!sid && j && /^\d{17}$/.test(j.steamid)) sid = j.steamid; } catch (x) {}
-            if (/clientjstoken/.test(SRC[i]) && rr.redirected) ui.logged_in = false;   // гостя Steam отправляет на главную
-            NJ = NR = 0; T = T || tok(tx); look(tx);
-            D.push(SRC[i] + ':' + rr.status + (rr.redirected ? '→' + new URL(rr.url).pathname : '') + ' ' + ((rr.headers.get('content-type') || '').split(';')[0]) + ' ' + tx.length + (T ? ' да' : ' jwt' + NJ + '/' + NR + ' ' + keys(tx)));
-          } catch (x) { D.push(SRC[i] + ':' + ((x && x.message) || x)); }
-        }
-        if (!T) throw new Error((ui.logged_in === false
-          ? 'в этом браузере ты не вошёл в магазин Steam (вход в программе Steam не считается). Открой store.steampowered.com, нажми «Войти» справа сверху, потом снова закладку'
-          : 'Steam не выдал токен. Пришли разработчику эту строку целиком') + ' [' + (ui.logged_in == null ? '?' : ui.logged_in ? 'вход' : 'гость') + '; «' + document.title.slice(0, 40) + '»; ' + D.join('; ') + ']');
+      if (q.m === 'um') {
+        var up = String((q.p && q.p.path) || ''), b64 = String((q.p && q.p.b64) || '');
+        if (!(up in UM)) throw new Error('запрос не разрешён: ' + up);
+        var r = await umSend(up, b64);
+        if (r.status === 401 && await refresh()) r = await umSend(up, b64);
+        var u = new Uint8Array(await r.arrayBuffer()), bs = '';
+        for (var i = 0; i < u.length; i += 8192) bs += String.fromCharCode.apply(null, u.subarray(i, i + 8192));
+        return reply({ r: { status: r.status, eresult: r.headers.get('x-eresult') || '', msg: r.headers.get('x-error_message') || '', b64: btoa(bs) } });
       }
-      var body = new URLSearchParams({ access_token: T, input_json: JSON.stringify(q.p || {}) });
-      var url = 'https://api.steampowered.com/' + q.m + '/v1/';
-      var r = ALLOW[q.m] ? await fetch(url, { method: 'POST', body: body }) : await fetch(url + '?' + body);
-      var er = r.headers.get('X-eresult');
-      if (r.status === 401) T = '';
-      if (!r.ok || (er && er !== '1')) throw new Error('Steam ответил ' + r.status + (er ? ', код ' + er : '') + ' ' + (r.headers.get('X-error_message') || ''));
-      reply({ r: (await r.json()).response || {} });
+      if (!(q.m in API)) throw new Error('запрос не разрешён: ' + q.m);
+      var ar = await fetch('https://api.steampowered.com/' + q.m + '/v1/?' + new URLSearchParams({ input_json: JSON.stringify(q.p || {}) }));
+      var er = ar.headers.get('X-eresult');
+      if (!ar.ok || (er && er !== '1')) throw new Error('Steam ответил ' + ar.status + (er ? ', код ' + er : '') + ' ' + (ar.headers.get('X-error_message') || ''));
+      reply({ r: (await ar.json()).response || {} });
     } catch (err) { reply({ err: String((err && err.message) || err) }); }
   });
 }
